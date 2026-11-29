@@ -22,7 +22,7 @@ class AccessControlIntegrationTest {
     void healthIsPublicButCodeReviewRequiresAuthentication() throws Exception {
         mockMvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.accessControlConfigured").value(false));
+                .andExpect(jsonPath("$.status").value("ok"));
 
         mockMvc.perform(post("/api/reviews")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -30,6 +30,6 @@ class AccessControlIntegrationTest {
                                 {"code":"class Example {}","language":"Java","focus":"balanced"}
                                 """))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value("Sign in to continue."));
+                .andExpect(jsonPath("$.error").value("Open the site to start a visitor session."));
     }
 }

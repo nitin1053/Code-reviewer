@@ -7,7 +7,6 @@ Reviewly is a local-first code review workspace with a Spring Boot API and a Nex
 - Java 17+
 - Node.js 20.9+
 - A Groq API key for AI reviews
-- A unique workspace password of at least 16 characters
 
 ## Run locally
 
@@ -15,7 +14,6 @@ Reviewly is a local-first code review workspace with a Spring Boot API and a Nex
 
    ```sh
    export GROQ_API_KEY="your-new-groq-api-key"
-   export APP_ACCESS_PASSWORD="choose-a-unique-password-of-at-least-16-characters"
    ```
 
    The default model is `openai/gpt-oss-120b`. Optionally set `GROQ_CHAT_MODEL` or `GROQ_BASE_URL`. Never put API keys in source files or `NEXT_PUBLIC_*` variables.
@@ -43,16 +41,15 @@ Reviewly is a local-first code review workspace with a Spring Boot API and a Nex
 The root `render.yaml` deploys a single free Docker web service. The Docker image builds the Next.js app as static files and serves them from Spring Boot alongside the API, so no separate frontend service or database is required.
 
 1. Push this repository to GitHub and create a Render **Blueprint** from it.
-2. In Render, set the requested `GROQ_API_KEY` and `APP_ACCESS_PASSWORD` environment variables. Use a newly rotated Groq key and a strong, unique password; do not commit either value.
+2. In Render, set the requested `GROQ_API_KEY` environment variable. Use a newly rotated key; do not commit it.
 3. Deploy the Blueprint. Render uses `/api/health` for health checks and automatically deploys later pushes to the configured branch.
 
-The free web service may sleep when idle and cold-start on the next visit. Sessions are held in memory, so a service restart or sleep may require signing in again.
-
-The shared password protects the review API with an HTTP-only session cookie that expires after 12 hours. Render asks you to provide `APP_ACCESS_PASSWORD` as a secret environment variable; do not put it in `render.yaml`, `.env` files committed to Git, or frontend variables.
+The free web service may sleep when idle and cold-start on the next visit. No account or password is required: the website automatically creates an anonymous visitor session in an HTTP-only cookie, which expires after 12 hours. After a restart or sleep, the site creates a replacement automatically.
 
 ## API
 
 - `GET /api/health` — API and Groq-configuration status.
+- `GET /api/session` — creates or resumes an anonymous visitor session.
 - `POST /api/reviews` — structured AI review. JSON request: `{"code":"...","language":"Java","focus":"balanced review"}`. Source is limited to 40,000 characters.
 
 ## Verify
@@ -64,4 +61,4 @@ cd frontend && npm run build
 
 The review endpoint requires a valid Groq key and network access to the configured Groq API. The rest of the app can start without that key.
 
-This is a single-user workspace protected by a shared password, not a full identity provider. No per-IP request rate limiting is configured; use a long, unique password, and add per-user authentication and rate limits before adapting it for broader public or multi-user use.
+The app is public: anyone with the URL can submit code for review using the Groq key configured on the server. Visitors share your Groq account quota and limits. No per-IP rate limiting is configured, so monitor Groq usage and rotate the key if it is exposed.

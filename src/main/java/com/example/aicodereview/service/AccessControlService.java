@@ -1,45 +1,32 @@
 package com.example.aicodereview.service;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AccessControlService {
     public static final Duration SESSION_DURATION = Duration.ofHours(12);
+    private static final int MAX_SESSIONS = 10000;
 
-    private final String accessPassword;
     private final SecureRandom secureRandom = new SecureRandom();
     private final ConcurrentHashMap<String, Instant> sessions = new ConcurrentHashMap<>();
 
-    public AccessControlService(@Value("${app.access-password:}") String accessPassword) {
-        this.accessPassword = accessPassword;
-    }
-
-    public boolean isConfigured() {
-        return StringUtils.hasText(accessPassword) && accessPassword.length() >= 16;
-    }
-
-    public boolean matchesPassword(String candidate) {
-        return isConfigured()
-                && candidate != null
-                && MessageDigest.isEqual(
-                        accessPassword.getBytes(StandardCharsets.UTF_8),
-                        candidate.getBytes(StandardCharsets.UTF_8)
-                );
-    }
-
-    public String createSession() {
+    public synchronized String createSession() {
         Instant now = Instant.now();
         sessions.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+        if (sessions.size() >= MAX_SESSIONS) {
+            sessions.entrySet().stream()
+                    .min(Map.Entry.comparingByValue())
+                    .map(Map.Entry::getKey)
+                    .ifPresent(sessions::remove);
+        }
         byte[] token = new byte[32];
         secureRandom.nextBytes(token);
         String sessionId = Base64.getUrlEncoder().withoutPadding().encodeToString(token);

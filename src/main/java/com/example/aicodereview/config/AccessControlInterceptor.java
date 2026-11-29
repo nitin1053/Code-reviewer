@@ -1,6 +1,6 @@
 package com.example.aicodereview.config;
 
-import com.example.aicodereview.controller.AuthController;
+import com.example.aicodereview.controller.VisitorSessionController;
 import com.example.aicodereview.service.AccessControlService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,13 +28,13 @@ public class AccessControlInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        var cookie = WebUtils.getCookie(request, AuthController.SESSION_COOKIE);
+        var cookie = WebUtils.getCookie(request, VisitorSessionController.SESSION_COOKIE);
         if (cookie != null && accessControlService.isSessionValid(cookie.getValue())) {
             return true;
         }
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(response.getWriter(), Map.of("error", "Sign in to continue."));
+        objectMapper.writeValue(response.getWriter(), Map.of("error", "Open the site to start a visitor session."));
         return false;
     }
 }

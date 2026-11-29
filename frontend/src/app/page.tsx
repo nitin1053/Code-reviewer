@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type Finding = {
   severity: string;
@@ -43,7 +43,7 @@ type Review = {
 };
 
 type ApiStatus = "connecting" | "ready" | "missing-key" | "offline";
-type SessionStatus = "checking" | "required" | "authenticated" | "unconfigured" | "offline";
+type SessionStatus = "checking" | "active" | "offline";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL
   ?? (process.env.NODE_ENV === "development" ? "http://localhost:9090" : "");
@@ -92,6 +92,13 @@ function errorText(value: unknown) {
   return value instanceof Error ? value.message : "Something went wrong. Please try again.";
 }
 
+async function activateVisitorSession() {
+  const response = await fetch(`${API_URL}/api/session`, { credentials: "include" });
+  if (!response.ok) throw new Error("Could not start a visitor session.");
+  const session = await response.json() as { active?: boolean };
+  if (!session.active) throw new Error("Could not start a visitor session.");
+}
+
 export default function Home() {
   const [source, setSource] = useState(INITIAL_SOURCE);
   const [language, setLanguage] = useState("Java");
@@ -102,9 +109,6 @@ export default function Home() {
   const [error, setError] = useState("");
   const [apiStatus, setApiStatus] = useState<ApiStatus>("connecting");
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>("checking");
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [authLoading, setAuthLoading] = useState(false);
   const [modelName, setModelName] = useState(DEFAULT_MODEL);
   const [setupDismissed, setSetupDismissed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -113,32 +117,30 @@ export default function Home() {
   const lineNumbers = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch(`${API_URL}/api/health`)
-      .then((response) => {
+    let cancelled = false;
+    async function initializeWorkspace() {
+      try {
+        const response = await fetch(`${API_URL}/api/health`);
         if (!response.ok) throw new Error("The review API is unavailable.");
-        return response.json();
-      })
-      .then(async (data: { groqConfigured?: boolean; model?: string; accessControlConfigured?: boolean }) => {
+        const data = await response.json() as { groqConfigured?: boolean; model?: string };
+        if (cancelled) return;
         setApiStatus(data.groqConfigured ? "ready" : "missing-key");
         setModelName(data.model || DEFAULT_MODEL);
-        if (!data.accessControlConfigured) {
-          setSessionStatus("unconfigured");
-          return;
-        }
-        const sessionResponse = await fetch(`${API_URL}/api/auth/session`, { credentials: "include" });
-        if (!sessionResponse.ok) throw new Error("Could not verify your session.");
-        const session = await sessionResponse.json() as { authenticated?: boolean };
-        setSessionStatus(session.authenticated ? "authenticated" : "required");
-      })
-      .catch(() => {
+        await activateVisitorSession();
+        if (!cancelled) setSessionStatus("active");
+      } catch {
+        if (cancelled) return;
         setApiStatus("offline");
         setSessionStatus("offline");
-      });
+      }
+    }
+    void initializeWorkspace();
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (sessionStatus === "authenticated" && (event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      if (sessionStatus === "active" && (event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         void runReview();
       }
@@ -162,40 +164,6 @@ export default function Home() {
   const lines = source.split("\n").length;
   const modelLabel = modelName.split("/").pop()?.replaceAll("-", " ").toUpperCase() ?? "GROQ MODEL";
 
-  async function signIn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAuthLoading(true);
-    setAuthError("");
-    try {
-      const response = await fetch(`${API_URL}/api/auth/login`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Could not sign in.");
-      setPassword("");
-      setError("");
-      setSessionStatus("authenticated");
-    } catch (cause) {
-      setAuthError(errorText(cause));
-    } finally {
-      setAuthLoading(false);
-    }
-  }
-
-  async function signOut() {
-    try {
-      const response = await fetch(`${API_URL}/api/auth/logout`, { method: "POST", credentials: "include" });
-      if (!response.ok) throw new Error("Could not sign out. Please try again.");
-      setSessionStatus("required");
-      setReview(null);
-    } catch (cause) {
-      setError(errorText(cause));
-    }
-  }
-
   async function runReview() {
     if (!source.trim()) {
       setError("Add some code before starting a review.");
@@ -209,17 +177,18 @@ export default function Home() {
     setError("");
     setActiveFilter("all");
     try {
-      const response = await fetch(`${API_URL}/api/reviews`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: source, language, focus }),
-      });
-      const data = await response.json();
+      const sendReview = () => fetch(`${API_URL}/api/reviews`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: source, language, focus }),
+        });
+      let response = await sendReview();
       if (response.status === 401) {
-        setSessionStatus("required");
-        throw new Error("Your session expired. Sign in again.");
+        await activateVisitorSession();
+        response = await sendReview();
       }
+      const data = await response.json();
       if (!response.ok) throw new Error(data.error ?? "The review could not be completed.");
       setReview(data as Review);
     } catch (cause) {
@@ -289,33 +258,18 @@ export default function Home() {
     setLanguage("Auto-detect");
   }
 
-  if (sessionStatus !== "authenticated") {
+  if (sessionStatus !== "active") {
     return (
-      <main className="login-shell">
-        <section className="login-card">
-          <a className="brand login-brand" href="#" aria-label="Reviewly home">
+      <main className="startup-shell">
+        <section className="startup-card">
+          <a className="brand startup-brand" href="#" aria-label="Reviewly home">
             <span className="brand-mark"><Code2 size={20} strokeWidth={2.5} /></span>
             <span>reviewly<span className="brand-period">.</span></span>
           </a>
-          <div className="login-lock"><LockKeyhole size={21} /></div>
-          {sessionStatus === "checking" && <><h1>Checking your session</h1><p>Connecting to your private review workspace…</p><LoaderCircle className="spin login-spinner" size={19} /></>}
+          <div className="startup-icon"><LockKeyhole size={21} /></div>
+          {sessionStatus === "checking" && <><h1>Opening your workspace</h1><p>Starting a visitor session. No account or password needed.</p><LoaderCircle className="spin startup-spinner" size={19} /></>}
           {sessionStatus === "offline" && <><h1>Can’t reach the review app</h1><p>Check that the backend is running, then refresh this page.</p></>}
-          {sessionStatus === "unconfigured" && <><h1>Access password not configured</h1><p>Set <code>APP_ACCESS_PASSWORD</code> to a unique password with at least 16 characters in the server environment, then restart the app.</p></>}
-          {sessionStatus === "required" && (
-            <>
-              <h1>Your private code review space</h1>
-              <p>Enter the shared password to continue. Your password is never saved in this browser.</p>
-              <form className="login-form" onSubmit={signIn}>
-                <label htmlFor="access-password">Workspace password</label>
-                <input id="access-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required autoFocus />
-                {authError && <p role="alert" className="login-error">{authError}</p>}
-                <button className="run-button login-submit" type="submit" disabled={authLoading || !password}>
-                  {authLoading ? <><LoaderCircle size={16} className="spin" /> Signing in</> : <>Unlock workspace <ArrowRight size={15} /></>}
-                </button>
-              </form>
-            </>
-          )}
-          <div className="login-footer"><LockKeyhole size={12} /> Private workspace · Sessions expire after 12 hours</div>
+          <div className="startup-footer"><LockKeyhole size={12} /> Anonymous visitor session · Expires after 12 hours</div>
         </section>
       </main>
     );
@@ -330,7 +284,7 @@ export default function Home() {
         </a>
         <div className="workspace-switcher">
           <div className="workspace-avatar">N</div>
-          <div className="workspace-copy"><strong>Private workspace</strong><span>No project storage on server</span></div>
+          <div className="workspace-copy"><strong>Visitor workspace</strong><span>Code isn’t stored by Reviewly</span></div>
           <ChevronDown size={15} />
         </div>
         <div className="sidebar-section-label">WORKSPACE</div>
@@ -348,8 +302,7 @@ export default function Home() {
           </div>
           <div className="profile-button">
             <span className="profile-avatar">NJ</span>
-            <span className="profile-name"><strong>Workspace owner</strong><small>Single-user workspace</small></span>
-            <button className="logout-button" onClick={signOut}>Sign out</button>
+            <span className="profile-name"><strong>Guest visitor</strong><small>Anonymous session</small></span>
           </div>
         </div>
       </aside>
