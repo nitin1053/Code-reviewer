@@ -4,13 +4,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConfigurationProperties(prefix = "spring.ai.groq")
+@ConfigurationProperties(prefix = "app.groq")
 public class GroqProperties {
-    private String apiKey;
-    private String baseUrl;
-    private String chatModel;
+    private String apiKey = "";
+    private String baseUrl = "https://api.groq.com/openai/v1";
+    private String chatModel = "openai/gpt-oss-120b";
 
-    // getters & setters
     public String getApiKey() { return apiKey; }
     public void setApiKey(String apiKey) { this.apiKey = apiKey; }
     public String getBaseUrl() { return baseUrl; }
